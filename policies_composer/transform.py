@@ -39,4 +39,7 @@ def normalize_page(page):
         keywords = tuple(x.get("name", "").strip() for x in kw_prop.get("multi_select", []) if x.get("name"))
     else:
         keywords = tuple(x.strip() for x in _property_text(kw_prop).split(",") if x.strip())
-    return Policy(\n        name, number, manual, link, keywords, page.get("id", ""),\n        page.get("created_time", ""), page.get("last_edited_time", ""),\n    )
+    return Policy(
+        name, number, manual, link, keywords, page.get("id", ""),
+        page.get("created_time", ""), page.get("last_edited_time", ""),
+    )
