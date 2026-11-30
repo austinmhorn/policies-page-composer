@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from policies_composer.models import Policy
 from policies_composer.search_connector import (
     API_PATH, CONNECTOR_APP_ID, TEST_EMAIL, TEST_IDENTITY, TEST_USER_GID,
-    USER_API_PATH, document_for_policy, upload_one, user_record_for_test, sync_test_user, get_document_state, _safe_error_diagnostic, update_documents,
+    USER_API_PATH, ADMIN_IDENTITY, ADMIN_USERNAMES, admin_user_record, sync_admin_user, document_for_policy, upload_one, user_record_for_test, sync_test_user, get_document_state, _safe_error_diagnostic, update_documents,
 )
 from scripts.sync_test_identity import main as user_sync_main
 from scripts.search_connector_test import main
@@ -68,14 +68,52 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(put.call_args.kwargs["json"], [doc])
         self.assertEqual(len(put.call_args.kwargs["json"]), 1)
 
-    def test_all_authenticated_cli_requires_explicit_confirmation(self):
+    def test_employee_wide_write_is_disabled(self):
         with self.assertRaises(SystemExit):
-            main(["--all-authenticated", "--write", "--confirm-connector", "2"])
-        with self.assertRaises(SystemExit):
-            main(["--all-authenticated", "--external-identity", TEST_IDENTITY])
-        with self.assertRaises(SystemExit):
-            main(["--confirm-all-authenticated", "--write",
-                  "--confirm-connector", "2"])
+            main(["--all-authenticated", "--write",
+                  "--confirm-connector", "2", "--confirm-all-authenticated"])
+
+    def test_admin_membership_allowlist_and_username_payload(self):
+        self.assertEqual(ADMIN_USERNAMES, ("BR568", "BR861", "BR948", "BR542"))
+        record = admin_user_record("BR568")
+        self.assertEqual(record["Username"], "BR568")
+        self.assertEqual(record["ExternalIdentities"], [ADMIN_IDENTITY])
+        self.assertNotIn("Email", record)
+        with self.assertRaisesRegex(ValueError, "approved"):
+            admin_user_record("BR999")
+
+    def test_one_admin_sync_must_be_acknowledged(self):
+        response = Mock()
+        response.json.return_value = {
+            "HasErrors": False, "Added": ["birchstone-policy-admin-user:BR948"],
+            "Updated": [], "NotFound": [], "Errors": [],
+        }
+        with patch.dict(os.environ, {
+            "POLICIES_SEARCH_SECRET_KEY": "private",
+            "INTERACT_TENANT_GUID": "tenant",
+            "INTERACT_API_DOMAIN": "https://interact.example.test",
+        }), patch("policies_composer.search_connector.requests.put",
+                 return_value=response) as put:
+            self.assertTrue(sync_admin_user("BR948")["acknowledged"])
+        payload = put.call_args.kwargs["json"]
+        self.assertEqual(len(payload), 1)
+        self.assertEqual(payload[0]["Username"], "BR948")
+        self.assertNotIn("Email", payload[0])
+
+    def test_admin_sync_rejects_unmatched_user(self):
+        response = Mock()
+        response.json.return_value = {
+            "HasErrors": False, "Added": [], "Updated": [],
+            "NotFound": ["birchstone-policy-admin-user:BR861"], "Errors": [],
+        }
+        with patch.dict(os.environ, {
+            "POLICIES_SEARCH_SECRET_KEY": "private",
+            "INTERACT_TENANT_GUID": "tenant",
+            "INTERACT_API_DOMAIN": "https://interact.example.test",
+        }), patch("policies_composer.search_connector.requests.put",
+                 return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "did not resolve"):
+                sync_admin_user("BR861")
 
     def test_requires_external_identity(self):
         with self.assertRaisesRegex(ValueError, "confirmed"):
@@ -164,17 +202,17 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(kwargs["json"], [doc])
         self.assertEqual(CONNECTOR_APP_ID, 2)
 
-    def test_bulk_employee_batch_requires_verified_visibility(self):
+    def test_bulk_batch_requires_admin_identity(self):
         public_doc = document_for_policy(self.policy, all_authenticated=True)
-        private_doc = document_for_policy(self.policy, external_identity=TEST_IDENTITY)
-        with self.assertRaisesRegex(ValueError, "approved all-employee"):
-            update_documents([private_doc])
+        private_doc = document_for_policy(self.policy, external_identity=ADMIN_IDENTITY)
+        with self.assertRaisesRegex(ValueError, "administrator-only"):
+            update_documents([public_doc])
         with self.assertRaisesRegex(ValueError, "size must be"):
-            update_documents([public_doc] * 11)
+            update_documents([private_doc] * 11)
         response = Mock()
         response.json.return_value = {
             "HasErrors": False, "Errors": [],
-            "AddedUpdated": [public_doc["GloballyUniqueId"]],
+            "AddedUpdated": [private_doc["GloballyUniqueId"]],
         }
         with patch.dict(os.environ, {
             "POLICIES_SEARCH_SECRET_KEY": "private",
@@ -182,9 +220,9 @@ class ConnectorTests(unittest.TestCase):
             "INTERACT_API_DOMAIN": "https://interact.example.test",
         }), patch("policies_composer.search_connector.requests.put",
                  return_value=response) as put:
-            self.assertEqual(update_documents([public_doc]),
-                             [public_doc["GloballyUniqueId"]])
-            self.assertTrue(put.call_args.kwargs["json"][0]["IsPublic"])
+            self.assertEqual(update_documents([private_doc]),
+                             [private_doc["GloballyUniqueId"]])
+            self.assertFalse(put.call_args.kwargs["json"][0]["IsPublic"])
 
     def test_upload_fails_on_partial_errors(self):
         doc = document_for_policy(self.policy, external_identity="test-identity")
