@@ -232,3 +232,35 @@ sync session, or user sync is implemented. Those require a separately approved
 rollout plan and visibility test.
 
 Official reference: https://developer.interactsoftware.com/custom-connectors-api
+
+### Interact Support fix: mandatory document dates and author
+
+Interact Support confirmed that connector 2's document upsert failed while
+saving `ModifiedDate`. The document payload now includes `AuthorId: null`,
+`AuthorName: "Birchstone Policies"`, `CreateDate`, and `ModifiedDate`.
+The dates come **only** from Notion's page `created_time` and
+`last_edited_time`, converted to UTC `YYYY-MM-DDTHH:MM:SSZ`, not
+from the time of export or arbitrary sample values. The script fails closed
+on an old snapshot missing these fields.
+
+After pulling new code, refresh the Go snapshot via the existing workflow
+(read-only Notion fetch; this does not publish or index):
+
+```bash
+python scripts/render_workflow.py --minimum-count 415
+python scripts/search_connector_test.py
+```
+
+Check that the dry-run output shows the real `created_utc` and
+`modified_utc` timestamps for Emergency Eyewash. Confirm its
+`doc_exists` state before submitting a single test write:
+
+```bash
+python scripts/check_search_document.py
+python scripts/search_connector_test.py --external-identity birchstone-policies-test \\
+  --write --confirm-connector 2
+```
+
+Only the confirmed test identity receives access. Do not publish page 2194
+or initiate bulk indexing as part of this diagnostic.
+
