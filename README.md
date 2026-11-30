@@ -333,31 +333,14 @@ moves. Page 2194 is not modified.
 
 **Portal automation:** no schedule is enabled yet. Future scheduler options
 are Hourly and Every X Hours; proposed first interval is 4 hours.
-## Employee-wide search pilot (single record; not bulk indexing)
+## Historical employee-wide pilot (retired)
 
-The intended audience is **all authenticated Birchstone employees**. Interact's
-`IsPublic: true` connector document setting makes a record broadly visible
-within Interact search without assigning a separate connector external identity
-to every employee. This does **not** change Grace Hill's own access controls.
-Before bulk indexing, verify the pilot from a second ordinary employee account
-and attempt access while logged out to ensure the expected authentication gate.
+On 2026-11-30, an administrator and a regular employee successfully
+verified the same Emergency Eyewash result using Interact connector 2
+with `IsPublic:true`. The decision was subsequently changed: the
+initial rollout is **only** for four approved administrator usernames.
 
-To preview the one-record permissions change without writing:
-
-```bash
-python scripts/search_connector_test.py --all-authenticated
-```
-
-To update **only** Emergency Eyewash in connector 2, after reviewing the
-preview and the policy's current indexed state:
-
-```bash
-python scripts/search_connector_test.py --all-authenticated --write \
-  --confirm-connector 2 --confirm-all-authenticated
-```
-
-This uses the existing stable document ID, so the record is updated rather
-than duplicated. This deliberately does **not** enable employee-wide bulk
-sync or Portal automations; `scripts/sync_search.py` is still gated to the
-test-only identity. The two operations must not be mixed until the employee
-visibility pilot is confirmed and the sync-state migration has been planned.
+All employee-wide write commands, including the legacy one-record flag,
+are now disabled. The existing pilot must be overwritten with the
+admin-only identity following the sequence above. Do not restore
+`IsPublic:true` during initial deployment.
