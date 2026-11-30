@@ -2,7 +2,7 @@
 """Status-driven Notion -> Interact Workplace Search synchronization.
 
 Default is a read-only plan. --fetch refreshes the Notion snapshot.
---apply is explicitly gated to the one confirmed test-audience identity.
+--apply is explicitly gated to the confirmed all-employee audience.
 """
 import argparse
 import fcntl
@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from policies_composer.config import load_project_env
-from policies_composer.search_connector import TEST_IDENTITY, delete_documents, update_documents
-from policies_composer.search_sync import empty_state, make_plan, validate_snapshot_timestamp
+from policies_composer.search_connector import delete_documents, update_documents
+from policies_composer.search_sync import AUDIENCE, empty_state, make_plan, migrate_legacy_state, validate_snapshot_timestamp
 from scripts.render_workflow import load_policies
 
 SNAPSHOT = ROOT / "data" / "policies.json"
@@ -38,7 +38,10 @@ def exclusive_lock():
 def read_state(path=STATE):
     if not path.exists():
         return empty_state()
-    return json.loads(path.read_text(encoding="utf-8"))
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if state.get("version") == 1:
+        return migrate_legacy_state(state)
+    return state
 
 
 def save_state(state, path=STATE):
@@ -75,14 +78,14 @@ def run_sync(*, fetch=False, apply=False, minimum_total=350):
         state = read_state()
         plan = make_plan(policies, state, minimum_total=minimum_total)
         output = {
-            "mode": "APPLY - TEST AUDIENCE ONLY" if apply else "DRY RUN - NO INTERACT CHANGES",
+            "mode": "APPLY - ALL AUTHENTICATED EMPLOYEES" if apply else "DRY RUN - NO INTERACT CHANGES",
             "connector_app_id": 2,
             "source": "Notion DB.Policies",
             "total": plan["total"], "active": plan["active"],
             "statuses": plan["statuses"], "new_or_changed": len(plan["upsert"]),
             "to_remove": len(plan["delete"]), "unchanged": plan["unchanged"],
             "deletion_preview": plan["delete"][:5],
-            "audience": TEST_IDENTITY,
+            "audience": AUDIENCE,
             "source_generated_utc": snapshot.get("generated_at"),
         }
         print(json.dumps(output, indent=2))
@@ -90,15 +93,15 @@ def run_sync(*, fetch=False, apply=False, minimum_total=350):
             return output
         # Persist after each fully acknowledged batch. An interruption only
         # requires replay of an idempotent batch, never a full blind deletion.
-        for i in range(0, len(plan["upsert"]), 25):
-            batch = plan["upsert"][i:i + 25]
+        for i in range(0, len(plan["upsert"]), 10):
+            batch = plan["upsert"][i:i + 10]
             confirmed = update_documents([item["document"] for _, item in batch])
             for gid, item in batch:
                 if gid not in confirmed:
                     raise RuntimeError("Search upsert acknowledgement mismatch")
                 state["indexed"][gid] = item["fingerprint"]
             save_state(state)
-            print(f"Indexed {min(i + 25, len(plan['upsert']))} of {len(plan['upsert'])} changes")
+            print(f"Indexed {min(i + 10, len(plan['upsert']))} of {len(plan['upsert'])} changes")
         for i in range(0, len(plan["delete"]), 10):
             ids = plan["delete"][i:i + 10]
             delete_documents(ids)
@@ -117,15 +120,15 @@ def main(argv=None):
     parser.add_argument("--fetch", action="store_true", help="Fetch current Notion records (no Interact writes)")
     parser.add_argument("--apply", action="store_true", help="Write planned search changes")
     parser.add_argument("--confirm-connector", type=int)
-    parser.add_argument("--confirm-test-audience", action="store_true")
+    parser.add_argument("--confirm-all-employees", action="store_true")
     parser.add_argument("--minimum-total", type=int, default=350)
     args = parser.parse_args(argv)
     if args.minimum_total < 1:
         parser.error("--minimum-total must be positive")
     if args.apply:
-        if args.confirm_connector != 2 or not args.confirm_test_audience:
-            parser.error("--apply requires --confirm-connector 2 --confirm-test-audience")
-    elif args.confirm_connector is not None or args.confirm_test_audience:
+        if args.confirm_connector != 2 or not args.confirm_all_employees:
+            parser.error("--apply requires --confirm-connector 2 --confirm-all-employees")
+    elif args.confirm_connector is not None or args.confirm_all_employees:
         parser.error("Confirmation options require --apply")
     run_sync(fetch=args.fetch, apply=args.apply, minimum_total=args.minimum_total)
 
