@@ -48,6 +48,9 @@ def main(argv=None):
                 "title": doc["Title"], "number": selected[0].number,
                 "manual": selected[0].manual, "target_url": doc["Url"],
                 "globally_unique_id": doc["GloballyUniqueId"],
+                "author_name": doc["AuthorName"],
+                "created_utc": doc["CreateDate"],
+                "modified_utc": doc["ModifiedDate"],
             },
             "security": {
                 "is_public": False, "external_identity_configured": bool(args.external_identity),
