@@ -30,13 +30,16 @@ def _notion_utc_timestamp(value: str, name: str) -> str:
     return parsed.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def document_for_policy(policy: Policy, *, external_identity: str) -> dict:
+def document_for_policy(policy: Policy, *, external_identity: str = "", all_authenticated: bool = False) -> dict:
     """Build a permission-scoped search document from validated Notion data."""
     validate_policies([policy])
     if not policy.notion_page_id or not isinstance(policy.notion_page_id, str):
         raise ValueError("A stable Notion page ID is required")
     identity = external_identity.strip()
-    if not identity or len(identity) > 256:
+    if all_authenticated:
+        if identity:
+            raise ValueError("All-authenticated records must not carry external identities")
+    elif not identity or len(identity) > 256:
         raise ValueError("A confirmed, nonempty Interact external identity is required")
     created = _notion_utc_timestamp(policy.created_time, "created_time")
     modified = _notion_utc_timestamp(policy.last_edited_time, "last_edited_time")
@@ -55,8 +58,8 @@ def document_for_policy(policy: Policy, *, external_identity: str) -> dict:
         "Keywords": " ".join((policy.number, policy.manual, *policy.keywords)),
         # Keep initial indexing minimal. Taxonomy can be introduced only after
         # Interact accepts a one-document baseline without HTTP 500.
-        "IsPublic": False,
-        "ExternalIdentities": [identity],
+        "IsPublic": all_authenticated,
+        "ExternalIdentities": [] if all_authenticated else [identity],
         "DeletionMode": "Explicit",
     }
 
@@ -274,13 +277,17 @@ def delete_documents(ids: list[str]) -> None:
         raise RuntimeError("Document delete could not connect") from None
 
 
-def upload_one(document: dict) -> dict:
+def upload_one(document: dict, *, confirm_all_authenticated: bool = False) -> dict:
     """Explicitly upsert exactly one permission-scoped record."""
-    if document.get("IsPublic") is not False:
-        raise ValueError("Search record must remain nonpublic")
-    identities = document.get("ExternalIdentities")
-    if not isinstance(identities, list) or len(identities) != 1 or not identities[0]:
-        raise ValueError("One confirmed external identity is required")
+    if confirm_all_authenticated:
+        if document.get("IsPublic") is not True or document.get("ExternalIdentities") != []:
+            raise ValueError("All-authenticated test requires IsPublic true and no external identities")
+    else:
+        if document.get("IsPublic") is not False:
+            raise ValueError("Search record must remain nonpublic unless explicitly approved")
+        identities = document.get("ExternalIdentities")
+        if not isinstance(identities, list) or len(identities) != 1 or not identities[0]:
+            raise ValueError("One confirmed external identity is required")
     result = _send_connector_update(API_PATH, [document])
     expected = document["GloballyUniqueId"]
     if result.get("HasErrors") or result.get("Errors") or expected not in result.get("AddedUpdated", []):
