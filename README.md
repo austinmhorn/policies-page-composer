@@ -301,3 +301,33 @@ an empty state cannot discover historically indexed inactive documents.
 search visibility from a second account, register a Portal automation task
 on an every-four-hour cadence. Do not create a separate cron job or enable
 unattended writes before that review.
+
+
+## Employee-wide search pilot (single record; not bulk indexing)
+
+The intended audience is **all authenticated Birchstone employees**. Interact's
+`IsPublic: true` connector document setting makes a record broadly visible
+within Interact search without assigning a separate connector external identity
+to every employee. This does **not** change Grace Hill's own access controls.
+Before bulk indexing, verify the pilot from a second ordinary employee account
+and attempt access while logged out to ensure the expected authentication gate.
+
+To preview the one-record permissions change without writing:
+
+```bash
+python scripts/search_connector_test.py --all-authenticated
+```
+
+To update **only** Emergency Eyewash in connector 2, after reviewing the
+preview and the policy's current indexed state:
+
+```bash
+python scripts/search_connector_test.py --all-authenticated --write \
+  --confirm-connector 2 --confirm-all-authenticated
+```
+
+This uses the existing stable document ID, so the record is updated rather
+than duplicated. This deliberately does **not** enable employee-wide bulk
+sync or Portal automations; `scripts/sync_search.py` is still gated to the
+test-only identity. The two operations must not be mixed until the employee
+visibility pilot is confirmed and the sync-state migration has been planned.
