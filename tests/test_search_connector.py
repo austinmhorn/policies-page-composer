@@ -50,23 +50,12 @@ class ConnectorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "remain nonpublic"):
             upload_one(doc)
 
-    def test_all_authenticated_single_write_uses_separate_confirmation(self):
+    def test_public_write_is_rejected_even_with_legacy_confirmation(self):
         doc = document_for_policy(self.policy, all_authenticated=True)
-        response = Mock()
-        response.json.return_value = {
-            "HasErrors": False, "Errors": [],
-            "AddedUpdated": [doc["GloballyUniqueId"]],
-        }
-        with patch.dict(os.environ, {
-            "POLICIES_SEARCH_SECRET_KEY": "private",
-            "INTERACT_TENANT_GUID": "tenant",
-            "INTERACT_API_DOMAIN": "https://interact.example.test",
-        }), patch("policies_composer.search_connector.requests.put",
-                 return_value=response) as put:
-            result = upload_one(doc, confirm_all_authenticated=True)
-        self.assertTrue(result["acknowledged"])
-        self.assertEqual(put.call_args.kwargs["json"], [doc])
-        self.assertEqual(len(put.call_args.kwargs["json"]), 1)
+        with self.assertRaisesRegex(ValueError, "disabled"):
+            upload_one(doc, confirm_all_authenticated=True)
+        with self.assertRaisesRegex(ValueError, "nonpublic"):
+            upload_one(doc)
 
     def test_employee_wide_write_is_disabled(self):
         with self.assertRaises(SystemExit):
