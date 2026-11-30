@@ -38,6 +38,8 @@ def load_policies(path: Path):
             deep_link=record.get("deep_link", ""),
             keywords=tuple(keywords),
             notion_page_id=record.get("notion_page_id", ""),
+            created_time=record.get("created_time", ""),
+            last_edited_time=record.get("last_edited_time", ""),
         ))
     return policies
 
