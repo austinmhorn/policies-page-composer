@@ -153,6 +153,26 @@ class StatusSyncTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             main(["--apply", "--confirm-connector", "2", "--confirm-all-employees"])
 
+    def test_cli_fetch_dry_run_reaches_planner_without_confirmations(self):
+        from scripts.sync_search import main
+        with patch("scripts.sync_search.run_sync") as sync:
+            main(["--fetch"])
+        sync.assert_called_once_with(fetch=True, apply=False, minimum_total=350)
+
+    def test_cli_rejects_admin_confirmation_without_apply(self):
+        from scripts.sync_search import main
+        with self.assertRaises(SystemExit):
+            main(["--fetch", "--confirm-admin-group"])
+        with self.assertRaises(SystemExit):
+            main(["--confirm-connector", "2"])
+
+    def test_cli_admin_apply_requires_both_confirmations(self):
+        from scripts.sync_search import main
+        with patch("scripts.sync_search.run_sync") as sync:
+            main(["--fetch", "--apply", "--confirm-connector", "2",
+                  "--confirm-admin-group"])
+        sync.assert_called_once_with(fetch=True, apply=True, minimum_total=350)
+
     def test_timestamp_freshness(self):
         validate_snapshot_timestamp(datetime.now(timezone.utc).isoformat())
         with self.assertRaisesRegex(ValueError, "stale"):
