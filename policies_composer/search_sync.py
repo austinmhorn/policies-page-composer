@@ -1,7 +1,7 @@
 """Status-aware, incremental Notion -> Workplace Search planning.
 
-Records stay restricted to the confirmed test identity until an employee-wide
-permission mapping is separately approved. This module never publishes pages.
+Plans only Interact-authenticated visibility, verified with administrator and
+regular employee accounts. This module never publishes pages.
 """
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from .search_connector import TEST_IDENTITY, document_for_policy
 from .validate import validate_policies
 
 ID_PREFIX = "birchstone-policy:"
-STATE_VERSION = 1
+STATE_VERSION = 2
+AUDIENCE = "all-authenticated-interact-users"
 
 
 def active_policy(policy) -> bool:
@@ -27,20 +28,17 @@ def document_fingerprint(document: dict) -> str:
     return hashlib.sha256(packed).hexdigest()
 
 
-def make_plan(policies, previous: dict, *, identity: str = TEST_IDENTITY,
-              minimum_total: int = 350) -> dict:
+def make_plan(policies, previous: dict, *, minimum_total: int = 350) -> dict:
     """Return a deterministic change set without any network or filesystem writes."""
     if len(policies) < minimum_total:
         raise ValueError(f"Only {len(policies)} Notion policies; minimum {minimum_total}")
     if not isinstance(previous, dict) or previous.get("version") != STATE_VERSION:
         raise ValueError("Invalid search sync state version; refusing destructive sync")
-    if previous.get("connector_id") != 2 or previous.get("identity") != identity:
-        raise ValueError("Search sync state connector/identity mismatch")
+    if previous.get("connector_id") != 2 or previous.get("audience") != AUDIENCE:
+        raise ValueError("Search sync state connector/audience mismatch")
     indexed = previous.get("indexed")
     if not isinstance(indexed, dict):
         raise ValueError("Search sync state lacks indexed records")
-    if identity != TEST_IDENTITY:
-        raise ValueError("Employee-wide search identity has not been approved")
     seen = set()
     active = []
     counts = {}
@@ -57,7 +55,7 @@ def make_plan(policies, previous: dict, *, identity: str = TEST_IDENTITY,
     validate_policies(active, minimum_count=1)
     desired = {}
     for p in active:
-        doc = document_for_policy(p, external_identity=identity)
+        doc = document_for_policy(p, all_authenticated=True)
         gid = doc["GloballyUniqueId"]
         desired[gid] = {"fingerprint": document_fingerprint(doc),
                         "document": doc}
@@ -82,7 +80,23 @@ def make_plan(policies, previous: dict, *, identity: str = TEST_IDENTITY,
 
 def empty_state() -> dict:
     return {"version": STATE_VERSION, "connector_id": 2,
-            "identity": TEST_IDENTITY, "indexed": {}}
+            "audience": AUDIENCE, "indexed": {}}
+
+
+def migrate_legacy_state(previous: dict) -> dict:
+    """Convert an existing test-audience state to the approved public audience.
+
+    Preserve indexed IDs so non-Active policies tracked in the old state remain
+    eligible for deletion; changing the document permissions changes hashes,
+    forcing previously test-only documents to be reindexed safely.
+    """
+    if (previous.get("version") != 1 or previous.get("connector_id") != 2
+            or previous.get("identity") != TEST_IDENTITY
+            or not isinstance(previous.get("indexed"), dict)):
+        raise ValueError("Unrecognized legacy search sync state; refusing migration")
+    migrated = empty_state()
+    migrated["indexed"] = dict(previous["indexed"])
+    return migrated
 
 
 def validate_snapshot_timestamp(generated_at: str, *, max_age_hours: int = 24) -> None:
