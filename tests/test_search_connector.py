@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from policies_composer.models import Policy
 from policies_composer.search_connector import (
     API_PATH, CONNECTOR_APP_ID, TEST_EMAIL, TEST_IDENTITY, TEST_USER_GID,
-    USER_API_PATH, document_for_policy, upload_one, user_record_for_test, sync_test_user, get_document_state, _safe_error_diagnostic,
+    USER_API_PATH, document_for_policy, upload_one, user_record_for_test, sync_test_user, get_document_state, _safe_error_diagnostic, update_documents,
 )
 from scripts.sync_test_identity import main as user_sync_main
 from scripts.search_connector_test import main
@@ -163,6 +163,28 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(kwargs["headers"]["X-Tenant"], "tenant")
         self.assertEqual(kwargs["json"], [doc])
         self.assertEqual(CONNECTOR_APP_ID, 2)
+
+    def test_bulk_employee_batch_requires_verified_visibility(self):
+        public_doc = document_for_policy(self.policy, all_authenticated=True)
+        private_doc = document_for_policy(self.policy, external_identity=TEST_IDENTITY)
+        with self.assertRaisesRegex(ValueError, "approved all-employee"):
+            update_documents([private_doc])
+        with self.assertRaisesRegex(ValueError, "size must be"):
+            update_documents([public_doc] * 11)
+        response = Mock()
+        response.json.return_value = {
+            "HasErrors": False, "Errors": [],
+            "AddedUpdated": [public_doc["GloballyUniqueId"]],
+        }
+        with patch.dict(os.environ, {
+            "POLICIES_SEARCH_SECRET_KEY": "private",
+            "INTERACT_TENANT_GUID": "tenant",
+            "INTERACT_API_DOMAIN": "https://interact.example.test",
+        }), patch("policies_composer.search_connector.requests.put",
+                 return_value=response) as put:
+            self.assertEqual(update_documents([public_doc]),
+                             [public_doc["GloballyUniqueId"]])
+            self.assertTrue(put.call_args.kwargs["json"][0]["IsPublic"])
 
     def test_upload_fails_on_partial_errors(self):
         doc = document_for_policy(self.policy, external_identity="test-identity")
