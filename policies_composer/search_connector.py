@@ -308,16 +308,14 @@ def delete_documents(ids: list[str]) -> None:
 
 
 def upload_one(document: dict, *, confirm_all_authenticated: bool = False) -> dict:
-    """Explicitly upsert exactly one permission-scoped record."""
+    """Write one restricted document; employee-wide publishing is retired."""
     if confirm_all_authenticated:
-        if document.get("IsPublic") is not True or document.get("ExternalIdentities") != []:
-            raise ValueError("All-authenticated test requires IsPublic true and no external identities")
-    else:
-        if document.get("IsPublic") is not False:
-            raise ValueError("Search record must remain nonpublic unless explicitly approved")
-        identities = document.get("ExternalIdentities")
-        if not isinstance(identities, list) or len(identities) != 1 or not identities[0]:
-            raise ValueError("One confirmed external identity is required")
+        raise ValueError("Employee-wide search writes have been disabled")
+    if document.get("IsPublic") is not False:
+        raise ValueError("Search record must remain nonpublic")
+    identities = document.get("ExternalIdentities")
+    if identities not in ([TEST_IDENTITY], [ADMIN_IDENTITY]):
+        raise ValueError("Only known test or administrator identities are permitted")
     result = _send_connector_update(API_PATH, [document])
     expected = document["GloballyUniqueId"]
     if result.get("HasErrors") or result.get("Errors") or expected not in result.get("AddedUpdated", []):
