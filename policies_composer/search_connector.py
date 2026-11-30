@@ -5,6 +5,7 @@ No bulk indexing, no sync sessions, and no user provisioning.
 import os
 import json
 import re
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import requests
@@ -16,6 +17,19 @@ CONNECTOR_APP_ID = 2
 API_PATH = "/api/search/connector/2/docs/addupdate"
 
 
+def _notion_utc_timestamp(value: str, name: str) -> str:
+    """Normalize authentic Notion page timestamps to Interact's UTC format."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} missing from Notion snapshot; refresh the Go export")
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"{name} is not a valid ISO-8601 timestamp") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{name} must include a UTC offset")
+    return parsed.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 def document_for_policy(policy: Policy, *, external_identity: str) -> dict:
     """Build a permission-scoped search document from validated Notion data."""
     validate_policies([policy])
@@ -24,12 +38,20 @@ def document_for_policy(policy: Policy, *, external_identity: str) -> dict:
     identity = external_identity.strip()
     if not identity or len(identity) > 256:
         raise ValueError("A confirmed, nonempty Interact external identity is required")
+    created = _notion_utc_timestamp(policy.created_time, "created_time")
+    modified = _notion_utc_timestamp(policy.last_edited_time, "last_edited_time")
+    if datetime.fromisoformat(modified.replace("Z", "+00:00")) < datetime.fromisoformat(created.replace("Z", "+00:00")):
+        raise ValueError("Notion modified time is older than created time")
     return {
         "GloballyUniqueId": "birchstone-policy:" + policy.notion_page_id,
         "DocTypeName": "Birchstone Policy",
         "Title": policy.title,
         "Url": policy.deep_link,
         "Summary": f"Birchstone policy {policy.number} · {policy.manual}. Opens in Grace Hill.",
+        "AuthorId": None,
+        "AuthorName": "Birchstone Policies",
+        "CreateDate": created,
+        "ModifiedDate": modified,
         "Keywords": " ".join((policy.number, policy.manual, *policy.keywords)),
         # Keep initial indexing minimal. Taxonomy can be introduced only after
         # Interact accepts a one-document baseline without HTTP 500.
