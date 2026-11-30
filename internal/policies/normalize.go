@@ -15,6 +15,7 @@ type Policy struct {
  NotionPageID string `json:"notion_page_id"`
  CreatedTime string `json:"created_time"`
  LastEditedTime string `json:"last_edited_time"`
+ Status string `json:"status"`
 }
 
 func object(v any) map[string]any {m,_:=v.(map[string]any);return m}
@@ -71,6 +72,7 @@ func Normalize(pages []map[string]any) []Policy {
   }
   out=append(out,Policy{
    Title:field(props["Name"]),Number:field(props["Number"]),
+   Status:field(props["Status"]),
    Manual:manual,DeepLink:field(props["Deep Link"]),
    Keywords:keywords,NotionPageID:value(page["id"]),
    CreatedTime:value(page["created_time"]),LastEditedTime:value(page["last_edited_time"]),
