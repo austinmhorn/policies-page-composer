@@ -22,6 +22,8 @@ class ConnectorTests(unittest.TestCase):
             manual="Emergency Procedures",
             deep_link="https://performancehq.gracehill.com/auth/policy_deep_link_redirect?manual_id=9662&policy_id=540880&subdomain=birchstone",
             notion_page_id="notion-test-123",
+            created_time="2024-06-05T12:00:00.000Z",
+            last_edited_time="2026-11-19T21:30:00Z",
             keywords=("eyewash",),
         )
 
@@ -33,16 +35,53 @@ class ConnectorTests(unittest.TestCase):
         self.assertFalse(doc["IsPublic"])
         self.assertEqual(doc["ExternalIdentities"], ["test-identity"])
         self.assertEqual(doc["DocTypeName"], "Birchstone Policy")
+        self.assertIsNone(doc["AuthorId"])
+        self.assertEqual(doc["AuthorName"], "Birchstone Policies")
+        self.assertEqual(doc["CreateDate"], "2024-06-05T12:00:00Z")
+        self.assertEqual(doc["ModifiedDate"], "2026-11-19T21:30:00Z")
 
     def test_requires_external_identity(self):
         with self.assertRaisesRegex(ValueError, "confirmed"):
             document_for_policy(self.policy, external_identity="")
+
+    def test_missing_dates_fail_closed(self):
+        for created, modified in [("", ""), ("2024-06-05T12:00:00Z", "")]:
+            policy = Policy(
+                title=self.policy.title, number=self.policy.number,
+                manual=self.policy.manual, deep_link=self.policy.deep_link,
+                notion_page_id=self.policy.notion_page_id,
+                created_time=created, last_edited_time=modified,
+            )
+            with self.assertRaisesRegex(ValueError, "snapshot"):
+                document_for_policy(policy, external_identity="test-identity")
+
+    def test_dates_require_timezone_and_normalize_to_utc(self):
+        policy = Policy(
+            title=self.policy.title, number=self.policy.number,
+            manual=self.policy.manual, deep_link=self.policy.deep_link,
+            notion_page_id=self.policy.notion_page_id,
+            created_time="2024-06-05T07:00:00-05:00",
+            last_edited_time="2026-11-19T15:30:00-06:00",
+        )
+        doc = document_for_policy(policy, external_identity="test-identity")
+        self.assertEqual(doc["CreateDate"], "2024-06-05T12:00:00Z")
+        self.assertEqual(doc["ModifiedDate"], "2026-11-19T21:30:00Z")
+        with self.assertRaisesRegex(ValueError, "UTC offset"):
+            document_for_policy(Policy(
+                title=self.policy.title, number=self.policy.number,
+                manual=self.policy.manual, deep_link=self.policy.deep_link,
+                notion_page_id=self.policy.notion_page_id,
+                created_time="2024-06-05T12:00:00",
+                last_edited_time=self.policy.last_edited_time,
+            ), external_identity="test-identity")
 
     def test_requires_stable_id(self):
         with self.assertRaisesRegex(ValueError, "stable"):
             document_for_policy(Policy(
                 title=self.policy.title, number=self.policy.number,
                 manual=self.policy.manual, deep_link=self.policy.deep_link,
+                created_time=self.policy.created_time,
+                last_edited_time=self.policy.last_edited_time,
             ), external_identity="test")
 
     def test_minimal_document_omits_optional_taxonomy(self):
@@ -209,6 +248,8 @@ class ConnectorTests(unittest.TestCase):
                     "deep_link": "https://performancehq.gracehill.com/auth/policy_deep_link_redirect?"
                                  f"manual_id=9662&policy_id={540880 + idx}&subdomain=birchstone",
                     "notion_page_id": f"notion-{idx}",
+                    "created_time": "2024-06-05T12:00:00Z",
+                    "last_edited_time": "2026-11-19T21:30:00Z",
                     "keywords": [],
                 })
             path.write_text(json.dumps({"policies": records}))
