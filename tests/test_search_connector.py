@@ -40,6 +40,43 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(doc["CreateDate"], "2024-06-05T12:00:00Z")
         self.assertEqual(doc["ModifiedDate"], "2026-11-19T21:30:00Z")
 
+    def test_all_authenticated_document_requires_explicit_mode(self):
+        doc = document_for_policy(self.policy, all_authenticated=True)
+        self.assertTrue(doc["IsPublic"])
+        self.assertEqual(doc["ExternalIdentities"], [])
+        with self.assertRaisesRegex(ValueError, "must not carry"):
+            document_for_policy(self.policy, external_identity=TEST_IDENTITY,
+                                all_authenticated=True)
+        with self.assertRaisesRegex(ValueError, "remain nonpublic"):
+            upload_one(doc)
+
+    def test_all_authenticated_single_write_uses_separate_confirmation(self):
+        doc = document_for_policy(self.policy, all_authenticated=True)
+        response = Mock()
+        response.json.return_value = {
+            "HasErrors": False, "Errors": [],
+            "AddedUpdated": [doc["GloballyUniqueId"]],
+        }
+        with patch.dict(os.environ, {
+            "POLICIES_SEARCH_SECRET_KEY": "private",
+            "INTERACT_TENANT_GUID": "tenant",
+            "INTERACT_API_DOMAIN": "https://interact.example.test",
+        }), patch("policies_composer.search_connector.requests.put",
+                 return_value=response) as put:
+            result = upload_one(doc, confirm_all_authenticated=True)
+        self.assertTrue(result["acknowledged"])
+        self.assertEqual(put.call_args.kwargs["json"], [doc])
+        self.assertEqual(len(put.call_args.kwargs["json"]), 1)
+
+    def test_all_authenticated_cli_requires_explicit_confirmation(self):
+        with self.assertRaises(SystemExit):
+            main(["--all-authenticated", "--write", "--confirm-connector", "2"])
+        with self.assertRaises(SystemExit):
+            main(["--all-authenticated", "--external-identity", TEST_IDENTITY])
+        with self.assertRaises(SystemExit):
+            main(["--confirm-all-authenticated", "--write",
+                  "--confirm-connector", "2"])
+
     def test_requires_external_identity(self):
         with self.assertRaisesRegex(ValueError, "confirmed"):
             document_for_policy(self.policy, external_identity="")
