@@ -1,7 +1,7 @@
 """Status-aware, incremental Notion -> Workplace Search planning.
 
-Plans only Interact-authenticated visibility, verified with administrator and
-regular employee accounts. This module never publishes pages.
+Plans policy-admin-only visibility, scoped to four approved Interact usernames.
+This module never publishes pages.
 """
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
-from .search_connector import TEST_IDENTITY, document_for_policy
+from .search_connector import TEST_IDENTITY, ADMIN_IDENTITY, document_for_policy
 from .validate import validate_policies
 
 ID_PREFIX = "birchstone-policy:"
-STATE_VERSION = 2
-AUDIENCE = "all-authenticated-interact-users"
+STATE_VERSION = 3
+AUDIENCE = ADMIN_IDENTITY
 
 
 def active_policy(policy) -> bool:
@@ -55,7 +55,7 @@ def make_plan(policies, previous: dict, *, minimum_total: int = 350) -> dict:
     validate_policies(active, minimum_count=1)
     desired = {}
     for p in active:
-        doc = document_for_policy(p, all_authenticated=True)
+        doc = document_for_policy(p, external_identity=ADMIN_IDENTITY)
         gid = doc["GloballyUniqueId"]
         desired[gid] = {"fingerprint": document_fingerprint(doc),
                         "document": doc}
@@ -84,16 +84,22 @@ def empty_state() -> dict:
 
 
 def migrate_legacy_state(previous: dict) -> dict:
-    """Convert an existing test-audience state to the approved public audience.
+    """Migrate v1 test-only or v2 all-employee history without losing IDs.
 
-    Preserve indexed IDs so non-Active policies tracked in the old state remain
-    eligible for deletion; changing the document permissions changes hashes,
-    forcing previously test-only documents to be reindexed safely.
+    Changing document permissions alters fingerprints, so any old documents
+    are re-upserted with the restricted administrator group on the next run.
     """
-    if (previous.get("version") != 1 or previous.get("connector_id") != 2
-            or previous.get("identity") != TEST_IDENTITY
+    if (previous.get("connector_id") != 2
             or not isinstance(previous.get("indexed"), dict)):
-        raise ValueError("Unrecognized legacy search sync state; refusing migration")
+        raise ValueError("Unrecognized legacy search sync state")
+    if previous.get("version") == 1:
+        if previous.get("identity") != TEST_IDENTITY:
+            raise ValueError("Unrecognized legacy test identity")
+    elif previous.get("version") == 2:
+        if previous.get("audience") != "all-authenticated-interact-users":
+            raise ValueError("Unrecognized legacy public audience")
+    else:
+        raise ValueError("Unrecognized legacy state version")
     migrated = empty_state()
     migrated["indexed"] = dict(previous["indexed"])
     return migrated
