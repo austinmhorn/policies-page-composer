@@ -40,6 +40,7 @@ def load_policies(path: Path):
             notion_page_id=record.get("notion_page_id", ""),
             created_time=record.get("created_time", ""),
             last_edited_time=record.get("last_edited_time", ""),
+            status=record.get("status", ""),
         ))
     return policies
 
