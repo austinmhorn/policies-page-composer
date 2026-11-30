@@ -232,12 +232,12 @@ def get_document_state(globally_unique_id: str) -> dict:
 
 
 def update_documents(documents: list[dict]) -> list[str]:
-    """Explicitly upsert at most 25 nonpublic, test-audience documents."""
-    if not 1 <= len(documents) <= 25:
-        raise ValueError("Connector update batch size must be 1-25")
+    """Upsert up to 10 documents for verified all-employee Interact search."""
+    if not 1 <= len(documents) <= 10:
+        raise ValueError("Connector update batch size must be 1-10")
     for document in documents:
-        if document.get("IsPublic") is not False or document.get("ExternalIdentities") != [TEST_IDENTITY]:
-            raise ValueError("Only nonpublic documents for the approved test identity are allowed")
+        if document.get("IsPublic") is not True or document.get("ExternalIdentities") != []:
+            raise ValueError("Bulk updates require approved all-employee visibility")
         if not document.get("GloballyUniqueId", "").startswith("birchstone-policy:"):
             raise ValueError("Unexpected document ID prefix")
     domain, headers = _connector_settings()
