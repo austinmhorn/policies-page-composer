@@ -60,6 +60,7 @@ python3 scripts/render_workflow.py --fixture examples/notion_fixture.json --mini
 | Manual | select or multi_select | Directory grouping |
 | Deep Link | url | Grace Hill redirect link |
 | Keywords | multi_select or rich_text | Optional search terms |
+| Status | status or select | Only Active is indexed by Workplace Search |
 
 Deep links are validated against `https://performancehq.gracehill.com/auth/policy_deep_link_redirect`, including nonempty `manual_id`, `policy_id`, and the `birchstone` subdomain.
 
@@ -264,3 +265,39 @@ python scripts/search_connector_test.py --external-identity birchstone-policies-
 Only the confirmed test identity receives access. Do not publish page 2194
 or initiate bulk indexing as part of this diagnostic.
 
+
+## Status-driven Workplace Search sync (staging)
+
+Notion DB.Policies Status controls connector 2: only **Active** records appear in search.
+Any other status (including blank) is excluded, and previously indexed records
+are explicitly deleted when they become non-Active or disappear from the source.
+Page 2194 is not published or modified by this workflow.
+
+**Read-only preview** (fetch latest Notion snapshot; no Interact writes):
+
+```bash
+python scripts/sync_search.py --fetch
+```
+
+**Explicit test-audience-only sync** (NOT scheduled; user must approve rollout):
+
+```bash
+python scripts/sync_search.py --fetch --apply --confirm-connector 2 --confirm-test-audience
+```
+
+This uses the previously verified `birchstone-policies-test` external identity;
+employee-wide permissions are not yet configured. The command compares document
+hashes against `data/search_sync_state.json`, skips unchanged documents,
+upserts changed or new Active policies, and explicitly deletes previously
+indexed non-Active policies. It saves successful batches atomically.
+
+Guards: fresh Notion snapshot (24h), at least 350 total source records,
+one or more Active policies, no unexpected mass deletion (over 10 or 10%),
+correct connector 2, exclusive process lock, and no broader identities.
+Data/state files are gitignored. Back up the state across VM migrations;
+an empty state cannot discover historically indexed inactive documents.
+
+**Portal schedule:** after approving the employee access mapping and verifying
+search visibility from a second account, register a Portal automation task
+on an every-four-hour cadence. Do not create a separate cron job or enable
+unattended writes before that review.
