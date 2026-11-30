@@ -266,42 +266,53 @@ Only the confirmed test identity receives access. Do not publish page 2194
 or initiate bulk indexing as part of this diagnostic.
 
 
-## Status-driven Workplace Search sync (staging)
+## Status-driven Workplace Search synchronization (all employees)
 
-Notion DB.Policies Status controls connector 2: only **Active** records appear in search.
-Any other status (including blank) is excluded, and previously indexed records
-are explicitly deleted when they become non-Active or disappear from the source.
-Page 2194 is not published or modified by this workflow.
+The Notion `Status` property is authoritative: only **Active** policies
+appear in Workplace Search connector 2. Draft, Archived, blank, and all other
+statuses are excluded. Previously indexed records that transition away from
+Active are explicitly removed during synchronization.
 
-**Read-only preview** (fetch latest Notion snapshot; no Interact writes):
+Employee visibility uses the verified `IsPublic:true` and
+`ExternalIdentities:[]` connector payload, tested successfully with an
+administrator and a regular employee. This does not make the underlying
+Grace Hill policy anonymously accessible; verify signed-out Interact access
+separately if not already confirmed.
+
+Fetch and preview without modifying Interact:
 
 ```bash
 python scripts/sync_search.py --fetch
 ```
 
-**Explicit test-audience-only sync** (NOT scheduled; user must approve rollout):
+**Manual rollout** only after confirming the preview and CI:
 
 ```bash
-python scripts/sync_search.py --fetch --apply --confirm-connector 2 --confirm-test-audience
+python scripts/sync_search.py --fetch --apply \
+  --confirm-connector 2 --confirm-all-employees
 ```
 
-This uses the previously verified `birchstone-policies-test` external identity;
-employee-wide permissions are not yet configured. The command compares document
-hashes against `data/search_sync_state.json`, skips unchanged documents,
-upserts changed or new Active policies, and explicitly deletes previously
-indexed non-Active policies. It saves successful batches atomically.
+The first run upserts the Active policies (including the existing Emergency
+Eyewash pilot using its stable ID) in batches of 10, and saves a verified
+record fingerprint after every acknowledged batch. Later runs only update
+changed records and explicitly delete previously indexed policies no longer
+Active. The state file is `data/search_sync_state.json` (gitignored, mode
+0600). A verified v1 test-audience state is converted to v2 in memory and
+persisted on the first acknowledged write.
 
-Guards: fresh Notion snapshot (24h), at least 350 total source records,
-one or more Active policies, no unexpected mass deletion (over 10 or 10%),
-correct connector 2, exclusive process lock, and no broader identities.
-Data/state files are gitignored. Back up the state across VM migrations;
-an empty state cannot discover historically indexed inactive documents.
+Guardrails include fresh Notion export, a minimum 350 records, exact
+Status match, duplicate/URL/date validation, no zero-Active run, a mass-delete
+limit, process locking, and batch response acknowledgement. Do not hand-edit
+the sync state. Back it up when moving the VM: an empty state cannot know
+which previously indexed policies have gone inactive.
 
-**Portal schedule:** after approving the employee access mapping and verifying
-search visibility from a second account, register a Portal automation task
-on an every-four-hour cadence. Do not create a separate cron job or enable
-unattended writes before that review.
+The separate Policy Library HTML page 2194 is never published or modified
+by search sync.
 
+**Portal scheduler:** the existing automation dispatcher is the intended
+runtime, but it has not yet been modified or scheduled. Future automations
+will support Hourly and Every X Hours; a four-hour cadence is the proposed
+starting interval after the initial rollout is verified.
 
 ## Employee-wide search pilot (single record; not bulk indexing)
 
