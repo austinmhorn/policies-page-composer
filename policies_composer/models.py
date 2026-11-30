@@ -9,3 +9,5 @@ class Policy:
     deep_link: str
     keywords: tuple[str, ...] = ()
     notion_page_id: str = ""
+    created_time: str = ""
+    last_edited_time: str = ""
