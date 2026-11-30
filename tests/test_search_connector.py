@@ -172,7 +172,7 @@ class ConnectorTests(unittest.TestCase):
         put.assert_not_called()
 
     def test_upload_calls_exact_endpoint_with_connector_secret(self):
-        doc = document_for_policy(self.policy, external_identity="test-identity")
+        doc = document_for_policy(self.policy, external_identity=TEST_IDENTITY)
         response = Mock()
         response.json.return_value = {
             "HasErrors": False, "Errors": [], "AddedUpdated": [doc["GloballyUniqueId"]]
@@ -214,7 +214,7 @@ class ConnectorTests(unittest.TestCase):
             self.assertFalse(put.call_args.kwargs["json"][0]["IsPublic"])
 
     def test_upload_fails_on_partial_errors(self):
-        doc = document_for_policy(self.policy, external_identity="test-identity")
+        doc = document_for_policy(self.policy, external_identity=TEST_IDENTITY)
         response = Mock()
         response.json.return_value = {
             "HasErrors": True, "Errors": [{"GloballyUniqueId": doc["GloballyUniqueId"]}],
