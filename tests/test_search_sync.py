@@ -8,7 +8,7 @@ from unittest.mock import patch
 from policies_composer.models import Policy
 from policies_composer.search_sync import (
     active_policy, document_fingerprint, empty_state, make_plan,
-    validate_snapshot_timestamp,
+    validate_snapshot_timestamp, migrate_legacy_state, AUDIENCE,
 )
 from policies_composer.search_connector import TEST_IDENTITY, document_for_policy
 from scripts.sync_search import read_state, save_state, run_sync
@@ -48,7 +48,7 @@ class StatusSyncTests(unittest.TestCase):
 
     def test_transition_active_to_inactive_deletes_indexed_id(self):
         p = policy(1)
-        document = document_for_policy(p, external_identity=TEST_IDENTITY)
+        document = document_for_policy(p, all_authenticated=True)
         gid = document["GloballyUniqueId"]
         state = empty_state()
         state["indexed"][gid] = document_fingerprint(document)
@@ -82,7 +82,7 @@ class StatusSyncTests(unittest.TestCase):
         state = empty_state()
         for p in policies:
             p_active = policy(int(p.notion_page_id.split("-")[1]))
-            doc = document_for_policy(p_active, external_identity=TEST_IDENTITY)
+            doc = document_for_policy(p_active, all_authenticated=True)
             state["indexed"][doc["GloballyUniqueId"]] = document_fingerprint(doc)
         with self.assertRaisesRegex(ValueError, "No Active"):
             make_plan(policies, state, minimum_total=1)
@@ -91,7 +91,7 @@ class StatusSyncTests(unittest.TestCase):
         policies = [policy(1)]
         state = empty_state()
         for n in range(2, 32):
-            doc = document_for_policy(policy(n), external_identity=TEST_IDENTITY)
+            doc = document_for_policy(policy(n), all_authenticated=True)
             state["indexed"][doc["GloballyUniqueId"]] = document_fingerprint(doc)
         with self.assertRaisesRegex(ValueError, "Large deletion"):
             make_plan(policies, state, minimum_total=1)
@@ -102,9 +102,46 @@ class StatusSyncTests(unittest.TestCase):
 
     def test_invalid_state_rejected(self):
         invalid = empty_state()
-        invalid["identity"] = "all-employees"
+        invalid["audience"] = "incorrect-audience"
         with self.assertRaisesRegex(ValueError, "mismatch"):
             make_plan([policy(1)], invalid, minimum_total=1)
+
+    def test_employee_wide_payload_and_pilot_reconciliation(self):
+        plan = make_plan([policy(1)], empty_state(), minimum_total=1)
+        doc = plan["upsert"][0][1]["document"]
+        self.assertTrue(doc["IsPublic"])
+        self.assertEqual(doc["ExternalIdentities"], [])
+        # The already-public Emergency Eyewash pilot is safely updated via
+        # the same Notion-derived ID, not re-created under a new ID.
+        self.assertEqual(doc["GloballyUniqueId"], "birchstone-policy:notion-1")
+
+    def test_legacy_test_state_migration_preserves_ids_and_forces_update(self):
+        p = policy(1)
+        old_doc = document_for_policy(p, external_identity=TEST_IDENTITY)
+        legacy = {
+            "version": 1, "connector_id": 2, "identity": TEST_IDENTITY,
+            "indexed": {old_doc["GloballyUniqueId"]: document_fingerprint(old_doc)},
+        }
+        migrated = migrate_legacy_state(legacy)
+        self.assertEqual(migrated["audience"], AUDIENCE)
+        plan = make_plan([p], migrated, minimum_total=1)
+        self.assertEqual(len(plan["upsert"]), 1)
+        self.assertEqual(plan["delete"], [])
+        self.assertTrue(plan["upsert"][0][1]["document"]["IsPublic"])
+
+    def test_invalid_legacy_migration_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Unrecognized"):
+            migrate_legacy_state({
+                "version": 1, "connector_id": 3, "identity": TEST_IDENTITY,
+                "indexed": {},
+            })
+
+    def test_employee_wide_sync_cli_write_gate(self):
+        from scripts.sync_search import main
+        with self.assertRaises(SystemExit):
+            main(["--apply"])
+        with self.assertRaises(SystemExit):
+            main(["--apply", "--confirm-connector", "2", "--confirm-test-audience"])
 
     def test_timestamp_freshness(self):
         validate_snapshot_timestamp(datetime.now(timezone.utc).isoformat())
