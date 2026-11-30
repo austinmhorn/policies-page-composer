@@ -228,6 +228,52 @@ def get_document_state(globally_unique_id: str) -> dict:
             "globally_unique_id": globally_unique_id}
 
 
+def update_documents(documents: list[dict]) -> list[str]:
+    """Explicitly upsert at most 25 nonpublic, test-audience documents."""
+    if not 1 <= len(documents) <= 25:
+        raise ValueError("Connector update batch size must be 1-25")
+    for document in documents:
+        if document.get("IsPublic") is not False or document.get("ExternalIdentities") != [TEST_IDENTITY]:
+            raise ValueError("Only nonpublic documents for the approved test identity are allowed")
+        if not document.get("GloballyUniqueId", "").startswith("birchstone-policy:"):
+            raise ValueError("Unexpected document ID prefix")
+    domain, headers = _connector_settings()
+    try:
+        response = requests.put(domain + API_PATH, headers=headers,
+                                json=documents, timeout=60)
+        response.raise_for_status()
+        result = response.json()
+    except requests.HTTPError as exc:
+        diagnostic = _safe_error_diagnostic(exc.response) if exc.response is not None else {}
+        raise RuntimeError("Batch update HTTP error: " + json.dumps(diagnostic, sort_keys=True)) from None
+    except requests.RequestException:
+        raise RuntimeError("Batch update could not connect") from None
+    except ValueError:
+        raise RuntimeError("Batch update returned invalid JSON") from None
+    expected = {doc["GloballyUniqueId"] for doc in documents}
+    if not isinstance(result, dict) or result.get("HasErrors") or result.get("Errors") or set(result.get("AddedUpdated", [])) != expected:
+        raise RuntimeError("Batch update not fully acknowledged; verify document state before retry")
+    return sorted(expected)
+
+
+def delete_documents(ids: list[str]) -> None:
+    """Explicitly remove at most 10 previously indexed policy IDs."""
+    if not 1 <= len(ids) <= 10 or any(not isinstance(gid, str) or not gid.startswith("birchstone-policy:") for gid in ids):
+        raise ValueError("Refusing unsafe search deletion batch")
+    domain, headers = _connector_settings()
+    try:
+        response = requests.put(
+            domain + "/api/search/connector/2/docs/delete",
+            headers=headers, json=ids, timeout=60,
+        )
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        diagnostic = _safe_error_diagnostic(exc.response) if exc.response is not None else {}
+        raise RuntimeError("Document delete HTTP error: " + json.dumps(diagnostic, sort_keys=True)) from None
+    except requests.RequestException:
+        raise RuntimeError("Document delete could not connect") from None
+
+
 def upload_one(document: dict) -> dict:
     """Explicitly upsert exactly one permission-scoped record."""
     if document.get("IsPublic") is not False:
