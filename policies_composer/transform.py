@@ -42,4 +42,5 @@ def normalize_page(page):
     return Policy(
         name, number, manual, link, keywords, page.get("id", ""),
         page.get("created_time", ""), page.get("last_edited_time", ""),
+        _property_text(props.get("Status", {})),
     )
