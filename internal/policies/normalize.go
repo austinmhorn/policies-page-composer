@@ -13,6 +13,8 @@ type Policy struct {
  DeepLink string `json:"deep_link"`
  Keywords []string `json:"keywords"`
  NotionPageID string `json:"notion_page_id"`
+ CreatedTime string `json:"created_time"`
+ LastEditedTime string `json:"last_edited_time"`
 }
 
 func object(v any) map[string]any {m,_:=v.(map[string]any);return m}
@@ -71,6 +73,7 @@ func Normalize(pages []map[string]any) []Policy {
    Title:field(props["Name"]),Number:field(props["Number"]),
    Manual:manual,DeepLink:field(props["Deep Link"]),
    Keywords:keywords,NotionPageID:value(page["id"]),
+   CreatedTime:value(page["created_time"]),LastEditedTime:value(page["last_edited_time"]),
   })
  }
  return out
