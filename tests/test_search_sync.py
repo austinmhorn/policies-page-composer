@@ -67,7 +67,7 @@ class StatusSyncTests(unittest.TestCase):
 
     def test_identical_document_skipped_but_changed_title_updated(self):
         p = policy(1)
-        doc = document_for_policy(p, all_authenticated=True)
+        doc = document_for_policy(p, external_identity=ADMIN_IDENTITY)
         state = empty_state()
         state["indexed"][doc["GloballyUniqueId"]] = document_fingerprint(doc)
         unchanged = make_plan([p], state, minimum_total=1)
