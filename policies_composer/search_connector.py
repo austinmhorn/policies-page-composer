@@ -66,6 +66,8 @@ def document_for_policy(policy: Policy, *, external_identity: str = "", all_auth
 
 TEST_EMAIL = "austinhorn@birchstoneres.com"
 TEST_IDENTITY = "birchstone-policies-test"
+ADMIN_IDENTITY = "birchstone-policy-admins"
+ADMIN_USERNAMES = ("BR568", "BR861", "BR948", "BR542")
 TEST_USER_GID = "birchstone-policies-test-user"
 USER_API_PATH = "/api/search/connector/2/users/addupdate"
 
@@ -204,6 +206,34 @@ def sync_test_user(record: dict) -> dict:
             "identity": TEST_IDENTITY, "app_id": CONNECTOR_APP_ID}
 
 
+def admin_user_record(username: str) -> dict:
+    """Scope a user identity to one approved, exact Interact username."""
+    if username not in ADMIN_USERNAMES:
+        raise ValueError("Username is not on the approved policy administrator list")
+    return {
+        "Username": username,
+        "GloballyUniqueId": "birchstone-policy-admin-user:" + username,
+        "DeletionMode": "Explicit",
+        "ExternalIdentities": [ADMIN_IDENTITY],
+    }
+
+
+def sync_admin_user(username: str) -> dict:
+    """Sync one admin, requiring a positive unique-user match."""
+    record = admin_user_record(username)
+    result = _send_connector_update(USER_API_PATH, [record])
+    gid = record["GloballyUniqueId"]
+    added = result.get("Added", [])
+    updated = result.get("Updated", [])
+    if (result.get("HasErrors") or result.get("Errors")
+            or gid in result.get("NotFound", [])
+            or not isinstance(added, list) or not isinstance(updated, list)
+            or (gid in added) == (gid in updated)):
+        raise RuntimeError("Admin username did not resolve to one Interact account")
+    return {"acknowledged": True, "username": username,
+            "external_identity": ADMIN_IDENTITY, "app_id": CONNECTOR_APP_ID}
+
+
 def get_document_state(globally_unique_id: str) -> dict:
     """Read-only check after a failed write; avoids blind duplicate retries."""
     if not globally_unique_id.startswith("birchstone-policy:"):
@@ -232,12 +262,12 @@ def get_document_state(globally_unique_id: str) -> dict:
 
 
 def update_documents(documents: list[dict]) -> list[str]:
-    """Upsert up to 10 documents for verified all-employee Interact search."""
+    """Upsert up to 10 documents restricted to approved policy administrators."""
     if not 1 <= len(documents) <= 10:
         raise ValueError("Connector update batch size must be 1-10")
     for document in documents:
-        if document.get("IsPublic") is not True or document.get("ExternalIdentities") != []:
-            raise ValueError("Bulk updates require approved all-employee visibility")
+        if document.get("IsPublic") is not False or document.get("ExternalIdentities") != [ADMIN_IDENTITY]:
+            raise ValueError("Bulk updates require approved administrator-only visibility")
         if not document.get("GloballyUniqueId", "").startswith("birchstone-policy:"):
             raise ValueError("Unexpected document ID prefix")
     domain, headers = _connector_settings()
