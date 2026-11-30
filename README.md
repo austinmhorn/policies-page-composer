@@ -266,54 +266,73 @@ Only the confirmed test identity receives access. Do not publish page 2194
 or initiate bulk indexing as part of this diagnostic.
 
 
-## Status-driven Workplace Search synchronization (all employees)
+## Status-driven Workplace Search synchronization — policy administrators only
 
-The Notion `Status` property is authoritative: only **Active** policies
-appear in Workplace Search connector 2. Draft, Archived, blank, and all other
-statuses are excluded. Previously indexed records that transition away from
-Active are explicitly removed during synchronization.
+**Access decision (2026-11-30):** initial 410-policy rollout is restricted
+to four Interact usernames: `BR568`, `BR861`, `BR948`, and `BR542`.
+Emails are not required. Interact's connector API matches `Username`
+against an existing account; it never creates a new user. Every policy
+uses `IsPublic:false` and `ExternalIdentities:["birchstone-policy-admins"]`.
+The previously tested all-employee audience is **retired**.
 
-Employee visibility uses the verified `IsPublic:true` and
-`ExternalIdentities:[]` connector payload, tested successfully with an
-administrator and a regular employee. This does not make the underlying
-Grace Hill policy anonymously accessible; verify signed-out Interact access
-separately if not already confirmed.
+### First: provision one approved administrator at a time
 
-Fetch and preview without modifying Interact:
+Dry-run: `python scripts/sync_policy_admin.py --username BR948`
+
+Apply exactly one approved username:
+
+```bash
+python scripts/sync_policy_admin.py --username BR948 --write \
+  --confirm-connector 2 --confirm-admin-group
+```
+
+Repeat **one at a time**, only after checking `acknowledged:true`, for
+`BR568`, `BR861`, and `BR542`. Fail closed on NotFound or partial errors.
+These are connector-scoped external identities, not real Interact groups.
+Adding/removing an administrator requires a separate explicit user-identity
+update; do not enable user sync sessions or bulk profile changes.
+
+### Restrict the existing Emergency Eyewash pilot
+
+**Important:** the prior pilot used `IsPublic:true` until overwritten.
+Once BR948 membership succeeds, preview and update this single policy:
+
+```bash
+python scripts/search_connector_test.py --admin-only
+python scripts/search_connector_test.py --admin-only --write --confirm-connector 2
+```
+
+Verify BR948 can search Emergency Eyewash, and that a regular employee
+without the admin identity **cannot**. Do not proceed if that fails.
+
+### Status-aware dry-run and guarded bulk publication
+
+Only Notion status exactly `Active` is indexed. All other statuses are
+excluded; previously indexed now-inactive records are deleted.
 
 ```bash
 python scripts/sync_search.py --fetch
 ```
 
-**Manual rollout** only after confirming the preview and CI:
+After verifying all four admin accounts resolve and the one-policy
+negative-permission test passes, an explicit manual bulk operation is:
 
 ```bash
 python scripts/sync_search.py --fetch --apply \
-  --confirm-connector 2 --confirm-all-employees
+  --confirm-connector 2 --confirm-admin-group
 ```
 
-The first run upserts the Active policies (including the existing Emergency
-Eyewash pilot using its stable ID) in batches of 10, and saves a verified
-record fingerprint after every acknowledged batch. Later runs only update
-changed records and explicitly delete previously indexed policies no longer
-Active. The state file is `data/search_sync_state.json` (gitignored, mode
-0600). A verified v1 test-audience state is converted to v2 in memory and
-persisted on the first acknowledged write.
+All-employee `--confirm-all-employees` writes are disabled. The index uses
+stable Notion IDs, ten-record batches, per-batch atomic state, an exclusive
+lock, minimum 350 records, validation and mass-deletion safeguards. State
+is stored in gitignored `data/search_sync_state.json`; legacy test-only
+or public-audience tracking data is migrated safely by reindexing restricted
+documents. An initially absent state cannot discover historical inactive
+documents unless they were tracked previously. Keep a backup across VM
+moves. Page 2194 is not modified.
 
-Guardrails include fresh Notion export, a minimum 350 records, exact
-Status match, duplicate/URL/date validation, no zero-Active run, a mass-delete
-limit, process locking, and batch response acknowledgement. Do not hand-edit
-the sync state. Back it up when moving the VM: an empty state cannot know
-which previously indexed policies have gone inactive.
-
-The separate Policy Library HTML page 2194 is never published or modified
-by search sync.
-
-**Portal scheduler:** the existing automation dispatcher is the intended
-runtime, but it has not yet been modified or scheduled. Future automations
-will support Hourly and Every X Hours; a four-hour cadence is the proposed
-starting interval after the initial rollout is verified.
-
+**Portal automation:** no schedule is enabled yet. Future scheduler options
+are Hourly and Every X Hours; proposed first interval is 4 hours.
 ## Employee-wide search pilot (single record; not bulk indexing)
 
 The intended audience is **all authenticated Birchstone employees**. Interact's
