@@ -2,7 +2,7 @@
 """Status-driven Notion -> Interact Workplace Search synchronization.
 
 Default is a read-only plan. --fetch refreshes the Notion snapshot.
---apply is explicitly gated to the approved policy-admin identity.
+--apply requires explicit approval for all authenticated intranet users.
 """
 import argparse
 import fcntl
@@ -39,7 +39,7 @@ def read_state(path=STATE):
     if not path.exists():
         return empty_state()
     state = json.loads(path.read_text(encoding="utf-8"))
-    if state.get("version") in (1, 2):
+    if state.get("version") in (1, 2, 3):
         return migrate_legacy_state(state)
     return state
 
@@ -76,9 +76,17 @@ def run_sync(*, fetch=False, apply=False, minimum_total=350):
         validate_snapshot_timestamp(snapshot.get("generated_at"))
         policies = load_policies(SNAPSHOT)
         state = read_state()
+        # This is an audience expansion from an existing administered index.
+        # Refuse a public rollout from an empty/partial state, since that would
+        # silently orphan any previously indexed records absent from Notion.
+        if apply and len(state["indexed"]) < minimum_total:
+            raise ValueError(
+                "All-user rollout requires an existing indexed state covering "
+                "at least the minimum policy count; refusing incomplete migration"
+            )
         plan = make_plan(policies, state, minimum_total=minimum_total)
         output = {
-            "mode": "APPLY - APPROVED POLICY ADMINS" if apply else "DRY RUN - NO INTERACT CHANGES",
+            "mode": "APPLY - ALL AUTHENTICATED INTRANET USERS" if apply else "DRY RUN - NO INTERACT CHANGES",
             "connector_app_id": 2,
             "source": "Notion DB.Policies",
             "total": plan["total"], "active": plan["active"],
@@ -120,14 +128,14 @@ def main(argv=None):
     parser.add_argument("--fetch", action="store_true", help="Fetch current Notion records (no Interact writes)")
     parser.add_argument("--apply", action="store_true", help="Write planned search changes")
     parser.add_argument("--confirm-connector", type=int)
-    parser.add_argument("--confirm-admin-group", action="store_true")
+    parser.add_argument("--confirm-all-intranet-users", action="store_true")
     parser.add_argument("--minimum-total", type=int, default=350)
     args = parser.parse_args(argv)
     if args.minimum_total < 1:
         parser.error("--minimum-total must be positive")
     if args.apply:
-        if args.confirm_connector != 2 or not args.confirm_admin_group:
-            parser.error("--apply requires --confirm-connector 2 --confirm-admin-group")
+        if args.confirm_connector != 2 or not args.confirm_all_intranet_users:
+            parser.error("--apply requires --confirm-connector 2 --confirm-all-intranet-users")
     elif args.confirm_connector is not None or args.confirm_admin_group:
         parser.error("Confirmation options require --apply")
     run_sync(fetch=args.fetch, apply=args.apply, minimum_total=args.minimum_total)
