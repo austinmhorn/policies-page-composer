@@ -266,81 +266,63 @@ Only the confirmed test identity receives access. Do not publish page 2194
 or initiate bulk indexing as part of this diagnostic.
 
 
-## Status-driven Workplace Search synchronization — policy administrators only
+## Status-driven Workplace Search synchronization — all intranet users
 
-**Access decision (2026-11-30):** initial 410-policy rollout is restricted
-to four Interact usernames: `BR568`, `BR861`, `BR948`, and `BR542`.
-Emails are not required. Interact's connector API matches `Username`
-against an existing account; it never creates a new user. Every policy
-uses `IsPublic:false` and `ExternalIdentities:["birchstone-policy-admins"]`.
-The previously tested all-employee audience is **retired**.
+**Approval (2026-12-07):** the already-deployed administrator-only index of
+410 Active policies is approved for all authenticated Birchstone intranet users.
+The earlier one-record public-audience pilot was validated with an admin and
+ordinary employee. The connector's `IsPublic:true` grants all Interact users
+search visibility; it is **not** anonymous web publication and does not bypass
+Grace Hill's own access checks.
 
-### First: provision one approved administrator at a time
+Only Notion `Status == "Active"` is indexed. Archived or any other status is
+excluded. Previously indexed records that are no longer Active are deleted.
+Every approved document uses `IsPublic:true` and `ExternalIdentities:[]`.
+The administrator identity mapping stays in the connector but no longer gates
+the policy records. The HTML Policy Library page 2194 is never modified.
 
-Dry-run: `python scripts/sync_policy_admin.py --username BR948`
+### Migration from administrator-only rollout
 
-Apply exactly one approved username:
+The sync already tracks 410 published records in
+`data/search_sync_state.json`, which MUST be preserved. A recognized v3
+admin-state file migrates to v4 and all records are re-upserted to change
+their search permission scope **under their existing stable Notion-derived IDs**.
+Successful batches are saved atomically; a restart skips completed batches.
+A missing or abnormally small state file blocks an all-user apply.
 
-```bash
-python scripts/sync_policy_admin.py --username BR948 --write \
-  --confirm-connector 2 --confirm-admin-group
-```
-
-Repeat **one at a time**, only after checking `acknowledged:true`, for
-`BR568`, `BR861`, and `BR542`. Fail closed on NotFound or partial errors.
-These are connector-scoped external identities, not real Interact groups.
-Adding/removing an administrator requires a separate explicit user-identity
-update; do not enable user sync sessions or bulk profile changes.
-
-### Restrict the existing Emergency Eyewash pilot
-
-**Important:** the prior pilot used `IsPublic:true` until overwritten.
-Once BR948 membership succeeds, preview and update this single policy:
-
-```bash
-python scripts/search_connector_test.py --admin-only
-python scripts/search_connector_test.py --admin-only --write --confirm-connector 2
-```
-
-Verify BR948 can search Emergency Eyewash, and that a regular employee
-without the admin identity **cannot**. Do not proceed if that fails.
-
-### Status-aware dry-run and guarded bulk publication
-
-Only Notion status exactly `Active` is indexed. All other statuses are
-excluded; previously indexed now-inactive records are deleted.
+Back up the existing state file before first deployment (do not commit it).
+Then fetch a fresh Notion snapshot and review the dry-run:
 
 ```bash
 python scripts/sync_search.py --fetch
 ```
 
-After verifying all four admin accounts resolve and the one-policy
-negative-permission test passes, an explicit manual bulk operation is:
+After verifying the active counts, current state and approval, manually
+execute the production audience migration:
 
 ```bash
 python scripts/sync_search.py --fetch --apply \
-  --confirm-connector 2 --confirm-admin-group
+  --confirm-connector 2 --confirm-all-intranet-users
 ```
 
-All-employee `--confirm-all-employees` writes are disabled. The index uses
-stable Notion IDs, ten-record batches, per-batch atomic state, an exclusive
-lock, minimum 350 records, validation and mass-deletion safeguards. State
-is stored in gitignored `data/search_sync_state.json`; legacy test-only
-or public-audience tracking data is migrated safely by reindexing restricted
-documents. An initially absent state cannot discover historical inactive
-documents unless they were tracked previously. Keep a backup across VM
-moves. Page 2194 is not modified.
+The confirmation cannot be used in read-only mode; the previous
+`--confirm-admin-group` bulk flag is retired. The run uses batches of ten,
+checks all acknowledgements, and blocks unexpected mass deletions. Stop
+after any batch error and inspect before retrying.
 
-**Portal automation:** no schedule is enabled yet. Future scheduler options
-are Hourly and Every X Hours; proposed first interval is 4 hours.
-## Historical employee-wide pilot (retired)
+Finally run `python scripts/sync_search.py --fetch` and expect zero
+new/changed/deleted records if Notion is unchanged. Verify search visibility
+as an ordinary employee and check that Archived records are absent.
+
+**Portal automation remains disabled.** Hourly and Every X Hours settings
+will be introduced separately; an every-four-hours sync is the proposed
+recurrence after transition tests.
+
+## Historical one-record all-user pilot
 
 On 2026-11-30, an administrator and a regular employee successfully
 verified the same Emergency Eyewash result using Interact connector 2
-with `IsPublic:true`. The decision was subsequently changed: the
-initial rollout is **only** for four approved administrator usernames.
-
-All employee-wide write commands, including the legacy one-record flag,
-are now disabled. The existing pilot must be overwritten with the
-admin-only identity following the sequence above. Do not restore
-`IsPublic:true` during initial deployment.
+with `IsPublic:true`. The initial full-index rollout was administrator-only. On 2026-12-07,
+all-user access was separately approved for the full index via the guarded
+bulk synchronization workflow above. The legacy one-record public-write
+command remains disabled; use the current bulk approval gate instead.
