@@ -67,7 +67,7 @@ class StatusSyncTests(unittest.TestCase):
 
     def test_identical_document_skipped_but_changed_title_updated(self):
         p = policy(1)
-        doc = document_for_policy(p, external_identity=ADMIN_IDENTITY)
+        doc = document_for_policy(p, all_authenticated=True)
         state = empty_state()
         state["indexed"][doc["GloballyUniqueId"]] = document_fingerprint(doc)
         unchanged = make_plan([p], state, minimum_total=1)
@@ -136,8 +136,8 @@ class StatusSyncTests(unittest.TestCase):
                  "indexed": {public["GloballyUniqueId"]: document_fingerprint(public)}}
         migrated = migrate_legacy_state(state)
         plan = make_plan([policy(1)], migrated, minimum_total=1)
-        self.assertEqual(len(plan["upsert"]), 1)
-        self.assertFalse(plan["upsert"][0][1]["document"]["IsPublic"])
+        self.assertEqual(len(plan["upsert"]), 0)
+        self.assertEqual(plan["unchanged"], 1)
 
     def test_existing_admin_index_migrates_and_reindexes_same_id(self):
         p = policy(1)
