@@ -35,7 +35,9 @@ def exclusive_lock():
         yield
 
 
-def read_state(path=STATE):
+def read_state(path=None):
+    # Resolve at call time: tests and alternative workspaces can override STATE.
+    path = STATE if path is None else Path(path)
     if not path.exists():
         return empty_state()
     state = json.loads(path.read_text(encoding="utf-8"))
@@ -44,7 +46,9 @@ def read_state(path=STATE):
     return state
 
 
-def save_state(state, path=STATE):
+def save_state(state, path=None):
+    # Do not capture the production state path in the function default.
+    path = STATE if path is None else Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
     try:
