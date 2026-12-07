@@ -1,7 +1,7 @@
 """Status-aware, incremental Notion -> Workplace Search planning.
 
-Plans policy-admin-only visibility, scoped to four approved Interact usernames.
-This module never publishes pages.
+Plans all-intranet-user visibility after explicit approval.
+This module never publishes Interact pages.
 """
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from .search_connector import TEST_IDENTITY, ADMIN_IDENTITY, document_for_policy
 from .validate import validate_policies
 
 ID_PREFIX = "birchstone-policy:"
-STATE_VERSION = 3
-AUDIENCE = ADMIN_IDENTITY
+STATE_VERSION = 4
+AUDIENCE = "all-authenticated-interact-users"
 
 
 def active_policy(policy) -> bool:
@@ -55,7 +55,7 @@ def make_plan(policies, previous: dict, *, minimum_total: int = 350) -> dict:
     validate_policies(active, minimum_count=1)
     desired = {}
     for p in active:
-        doc = document_for_policy(p, external_identity=ADMIN_IDENTITY)
+        doc = document_for_policy(p, all_authenticated=True)
         gid = doc["GloballyUniqueId"]
         desired[gid] = {"fingerprint": document_fingerprint(doc),
                         "document": doc}
@@ -84,20 +84,25 @@ def empty_state() -> dict:
 
 
 def migrate_legacy_state(previous: dict) -> dict:
-    """Migrate v1 test-only or v2 all-employee history without losing IDs.
+    """Preserve indexed document IDs from known prior audience versions.
 
-    Changing document permissions alters fingerprints, so any old documents
-    are re-upserted with the restricted administrator group on the next run.
+    Permission changes alter document fingerprints. Previously indexed docs
+    are therefore upserted under the same IDs with the new audience, while
+    history of any now-inactive records remains available for deletion.
     """
     if (previous.get("connector_id") != 2
             or not isinstance(previous.get("indexed"), dict)):
         raise ValueError("Unrecognized legacy search sync state")
-    if previous.get("version") == 1:
+    version = previous.get("version")
+    if version == 1:
         if previous.get("identity") != TEST_IDENTITY:
             raise ValueError("Unrecognized legacy test identity")
-    elif previous.get("version") == 2:
-        if previous.get("audience") != "all-authenticated-interact-users":
+    elif version == 2:
+        if previous.get("audience") != AUDIENCE:
             raise ValueError("Unrecognized legacy public audience")
+    elif version == 3:
+        if previous.get("audience") != ADMIN_IDENTITY:
+            raise ValueError("Unrecognized legacy administrator audience")
     else:
         raise ValueError("Unrecognized legacy state version")
     migrated = empty_state()
