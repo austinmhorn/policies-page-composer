@@ -136,7 +136,7 @@ def main(argv=None):
     if args.apply:
         if args.confirm_connector != 2 or not args.confirm_all_intranet_users:
             parser.error("--apply requires --confirm-connector 2 --confirm-all-intranet-users")
-    elif args.confirm_connector is not None or args.confirm_admin_group:
+    elif args.confirm_connector is not None or args.confirm_all_intranet_users:
         parser.error("Confirmation options require --apply")
     run_sync(fetch=args.fetch, apply=args.apply, minimum_total=args.minimum_total)
 
