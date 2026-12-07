@@ -191,17 +191,17 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(kwargs["json"], [doc])
         self.assertEqual(CONNECTOR_APP_ID, 2)
 
-    def test_bulk_batch_requires_admin_identity(self):
+    def test_bulk_batch_requires_all_user_audience(self):
         public_doc = document_for_policy(self.policy, all_authenticated=True)
         private_doc = document_for_policy(self.policy, external_identity=ADMIN_IDENTITY)
-        with self.assertRaisesRegex(ValueError, "administrator-only"):
-            update_documents([public_doc])
+        with self.assertRaisesRegex(ValueError, "all-intranet-user"):
+            update_documents([private_doc])
         with self.assertRaisesRegex(ValueError, "size must be"):
-            update_documents([private_doc] * 11)
+            update_documents([public_doc] * 11)
         response = Mock()
         response.json.return_value = {
             "HasErrors": False, "Errors": [],
-            "AddedUpdated": [private_doc["GloballyUniqueId"]],
+            "AddedUpdated": [public_doc["GloballyUniqueId"]],
         }
         with patch.dict(os.environ, {
             "POLICIES_SEARCH_SECRET_KEY": "private",
@@ -209,9 +209,10 @@ class ConnectorTests(unittest.TestCase):
             "INTERACT_API_DOMAIN": "https://interact.example.test",
         }), patch("policies_composer.search_connector.requests.put",
                  return_value=response) as put:
-            self.assertEqual(update_documents([private_doc]),
-                             [private_doc["GloballyUniqueId"]])
-            self.assertFalse(put.call_args.kwargs["json"][0]["IsPublic"])
+            self.assertEqual(update_documents([public_doc]),
+                             [public_doc["GloballyUniqueId"]])
+            self.assertTrue(put.call_args.kwargs["json"][0]["IsPublic"])
+            self.assertEqual(put.call_args.kwargs["json"][0]["ExternalIdentities"], [])
 
     def test_upload_fails_on_partial_errors(self):
         doc = document_for_policy(self.policy, external_identity=TEST_IDENTITY)
