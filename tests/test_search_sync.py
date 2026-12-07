@@ -219,6 +219,54 @@ class StatusSyncTests(unittest.TestCase):
             self.assertEqual(read_state(path), state)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def test_default_state_path_uses_current_module_setting(self):
+        import scripts.sync_search as module
+        with tempfile.TemporaryDirectory() as temp:
+            alternate = Path(temp) / "alternate_state.json"
+            with patch.object(module, "STATE", alternate):
+                self.assertEqual(read_state(), empty_state())
+                saved = empty_state()
+                saved["indexed"]["birchstone-policy:test"] = "a" * 64
+                save_state(saved)
+                self.assertEqual(read_state(), saved)
+                self.assertTrue(alternate.exists())
+
+    def test_dry_run_does_not_mutate_existing_state(self):
+        import scripts.sync_search as module
+        with tempfile.TemporaryDirectory() as temp:
+            snapshot = Path(temp) / "policies.json"
+            current = policy(1)
+            snapshot.write_text(json.dumps({
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "policies": [{
+                    "title": current.title, "number": current.number,
+                    "manual": current.manual, "deep_link": current.deep_link,
+                    "notion_page_id": current.notion_page_id,
+                    "created_time": current.created_time,
+                    "last_edited_time": current.last_edited_time,
+                    "status": current.status, "keywords": [],
+                }],
+            }))
+            state_path = Path(temp) / "search_sync_state.json"
+            initial = empty_state()
+            doc = document_for_policy(current, all_authenticated=True)
+            initial["indexed"][doc["GloballyUniqueId"]] = document_fingerprint(doc)
+            save_state(initial, state_path)
+            original_bytes = state_path.read_bytes()
+            with patch.object(module, "SNAPSHOT", snapshot), \
+                 patch.object(module, "STATE", state_path), \
+                 patch.object(module, "LOCK", Path(temp) / "lock"), \
+                 patch.object(module, "load_project_env"), \
+                 patch.object(module, "update_documents") as update, \
+                 patch.object(module, "delete_documents") as delete, \
+                 patch("builtins.print"):
+                plan = run_sync(minimum_total=1)
+            self.assertEqual(plan["unchanged"], 1)
+            self.assertEqual(plan["new_or_changed"], 0)
+            self.assertEqual(state_path.read_bytes(), original_bytes)
+            update.assert_not_called()
+            delete.assert_not_called()
+
     def test_all_user_apply_refuses_missing_index_state(self):
         import scripts.sync_search as module
         with tempfile.TemporaryDirectory() as temp:
