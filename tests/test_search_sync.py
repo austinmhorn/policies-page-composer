@@ -48,7 +48,7 @@ class StatusSyncTests(unittest.TestCase):
 
     def test_transition_active_to_inactive_deletes_indexed_id(self):
         p = policy(1)
-        document = document_for_policy(p, external_identity=ADMIN_IDENTITY)
+        document = document_for_policy(p, all_authenticated=True)
         gid = document["GloballyUniqueId"]
         state = empty_state()
         state["indexed"][gid] = document_fingerprint(document)
@@ -82,7 +82,7 @@ class StatusSyncTests(unittest.TestCase):
         state = empty_state()
         for p in policies:
             p_active = policy(int(p.notion_page_id.split("-")[1]))
-            doc = document_for_policy(p_active, external_identity=ADMIN_IDENTITY)
+            doc = document_for_policy(p_active, all_authenticated=True)
             state["indexed"][doc["GloballyUniqueId"]] = document_fingerprint(doc)
         with self.assertRaisesRegex(ValueError, "No Active"):
             make_plan(policies, state, minimum_total=1)
@@ -91,7 +91,7 @@ class StatusSyncTests(unittest.TestCase):
         policies = [policy(1)]
         state = empty_state()
         for n in range(2, 32):
-            doc = document_for_policy(policy(n), external_identity=ADMIN_IDENTITY)
+            doc = document_for_policy(policy(n), all_authenticated=True)
             state["indexed"][doc["GloballyUniqueId"]] = document_fingerprint(doc)
         with self.assertRaisesRegex(ValueError, "Large deletion"):
             make_plan(policies, state, minimum_total=1)
@@ -106,11 +106,11 @@ class StatusSyncTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "mismatch"):
             make_plan([policy(1)], invalid, minimum_total=1)
 
-    def test_employee_wide_payload_and_pilot_reconciliation(self):
+    def test_all_user_payload_and_stable_policy_id(self):
         plan = make_plan([policy(1)], empty_state(), minimum_total=1)
         doc = plan["upsert"][0][1]["document"]
-        self.assertFalse(doc["IsPublic"])
-        self.assertEqual(doc["ExternalIdentities"], [ADMIN_IDENTITY])
+        self.assertTrue(doc["IsPublic"])
+        self.assertEqual(doc["ExternalIdentities"], [])
         # The already-public Emergency Eyewash pilot is safely updated via
         # the same Notion-derived ID, not re-created under a new ID.
         self.assertEqual(doc["GloballyUniqueId"], "birchstone-policy:notion-1")
@@ -127,9 +127,9 @@ class StatusSyncTests(unittest.TestCase):
         plan = make_plan([p], migrated, minimum_total=1)
         self.assertEqual(len(plan["upsert"]), 1)
         self.assertEqual(plan["delete"], [])
-        self.assertFalse(plan["upsert"][0][1]["document"]["IsPublic"])
+        self.assertTrue(plan["upsert"][0][1]["document"]["IsPublic"])
 
-    def test_legacy_public_state_migrates_to_admin_group(self):
+    def test_legacy_public_state_migrates_to_current_audience(self):
         public = document_for_policy(policy(1), all_authenticated=True)
         state = {"version": 2, "connector_id": 2,
                  "audience": "all-authenticated-interact-users",
@@ -138,6 +138,36 @@ class StatusSyncTests(unittest.TestCase):
         plan = make_plan([policy(1)], migrated, minimum_total=1)
         self.assertEqual(len(plan["upsert"]), 1)
         self.assertFalse(plan["upsert"][0][1]["document"]["IsPublic"])
+
+    def test_existing_admin_index_migrates_and_reindexes_same_id(self):
+        p = policy(1)
+        old_doc = document_for_policy(p, external_identity=ADMIN_IDENTITY)
+        old = {"version": 3, "connector_id": 2, "audience": ADMIN_IDENTITY,
+               "indexed": {old_doc["GloballyUniqueId"]:
+                           document_fingerprint(old_doc)}}
+        migrated = migrate_legacy_state(old)
+        self.assertEqual(migrated["audience"], AUDIENCE)
+        plan = make_plan([p], migrated, minimum_total=1)
+        self.assertEqual(len(plan["upsert"]), 1)
+        self.assertEqual(plan["upsert"][0][0], old_doc["GloballyUniqueId"])
+        self.assertEqual(plan["delete"], [])
+        self.assertTrue(plan["upsert"][0][1]["document"]["IsPublic"])
+        self.assertEqual(plan["upsert"][0][1]["document"]["ExternalIdentities"], [])
+
+    def test_migrated_state_retains_obsolete_ids_for_deletion(self):
+        old_active = document_for_policy(policy(1), external_identity=ADMIN_IDENTITY)
+        legacy = {"version": 3, "connector_id": 2, "audience": ADMIN_IDENTITY,
+                  "indexed": {old_active["GloballyUniqueId"]:
+                              document_fingerprint(old_active)}}
+        plan = make_plan([policy(2)], migrate_legacy_state(legacy),
+                         minimum_total=1)
+        self.assertEqual(plan["delete"], [old_active["GloballyUniqueId"]])
+
+    def test_admin_state_identity_mismatch_rejected(self):
+        with self.assertRaisesRegex(ValueError, "administrator"):
+            migrate_legacy_state({"version": 3, "connector_id": 2,
+                                  "audience": "unknown",
+                                  "indexed": {"birchstone-policy:x": "a" * 64}})
 
     def test_invalid_legacy_migration_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unrecognized"):
@@ -151,7 +181,7 @@ class StatusSyncTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             main(["--apply"])
         with self.assertRaises(SystemExit):
-            main(["--apply", "--confirm-connector", "2", "--confirm-all-employees"])
+            main(["--apply", "--confirm-connector", "2", "--confirm-admin-group"])
 
     def test_cli_fetch_dry_run_reaches_planner_without_confirmations(self):
         from scripts.sync_search import main
@@ -162,7 +192,7 @@ class StatusSyncTests(unittest.TestCase):
     def test_cli_rejects_admin_confirmation_without_apply(self):
         from scripts.sync_search import main
         with self.assertRaises(SystemExit):
-            main(["--fetch", "--confirm-admin-group"])
+            main(["--fetch", "--confirm-all-intranet-users"])
         with self.assertRaises(SystemExit):
             main(["--confirm-connector", "2"])
 
@@ -170,7 +200,7 @@ class StatusSyncTests(unittest.TestCase):
         from scripts.sync_search import main
         with patch("scripts.sync_search.run_sync") as sync:
             main(["--fetch", "--apply", "--confirm-connector", "2",
-                  "--confirm-admin-group"])
+                  "--confirm-all-intranet-users"])
         sync.assert_called_once_with(fetch=True, apply=True, minimum_total=350)
 
     def test_timestamp_freshness(self):
@@ -188,6 +218,31 @@ class StatusSyncTests(unittest.TestCase):
             save_state(state, path)
             self.assertEqual(read_state(path), state)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_all_user_apply_refuses_missing_index_state(self):
+        import scripts.sync_search as module
+        with tempfile.TemporaryDirectory() as temp:
+            snapshot = Path(temp) / "policies.json"
+            snapshot.write_text(json.dumps({
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "policies": [{
+                    "title": "Example", "number": "123",
+                    "manual": "Manual", "deep_link": policy(1).deep_link,
+                    "notion_page_id": "notion-1",
+                    "created_time": "2026-11-19T16:56:00Z",
+                    "last_edited_time": "2026-11-19T17:37:00Z",
+                    "status": "Active", "keywords": [],
+                }],
+            }))
+            with patch.object(module, "SNAPSHOT", snapshot), \
+                 patch.object(module, "STATE", Path(temp) / "state.json"), \
+                 patch.object(module, "LOCK", Path(temp) / "lock"), \
+                 patch.object(module, "load_project_env"), \
+                 patch.object(module, "update_documents") as update, \
+                 patch("builtins.print"):
+                with self.assertRaisesRegex(ValueError, "existing indexed state"):
+                    run_sync(apply=True, minimum_total=1)
+                update.assert_not_called()
 
     def test_default_sync_dry_run_never_writes_to_interact(self):
         with tempfile.TemporaryDirectory() as temp:
