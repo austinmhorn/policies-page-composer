@@ -262,12 +262,12 @@ def get_document_state(globally_unique_id: str) -> dict:
 
 
 def update_documents(documents: list[dict]) -> list[str]:
-    """Upsert up to 10 documents restricted to approved policy administrators."""
+    """Upsert up to 10 approved all-intranet-user policy documents."""
     if not 1 <= len(documents) <= 10:
         raise ValueError("Connector update batch size must be 1-10")
     for document in documents:
-        if document.get("IsPublic") is not False or document.get("ExternalIdentities") != [ADMIN_IDENTITY]:
-            raise ValueError("Bulk updates require approved administrator-only visibility")
+        if document.get("IsPublic") is not True or document.get("ExternalIdentities") != []:
+            raise ValueError("Bulk updates require approved all-intranet-user visibility")
         if not document.get("GloballyUniqueId", "").startswith("birchstone-policy:"):
             raise ValueError("Unexpected document ID prefix")
     domain, headers = _connector_settings()
